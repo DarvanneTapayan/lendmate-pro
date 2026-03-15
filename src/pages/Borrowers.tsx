@@ -4,7 +4,12 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Borrower } from '../types';
 import Papa from 'papaparse';
 
+import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useFirebase, handleFirestoreError, OperationType } from '../context/FirebaseContext';
+
 export default function Borrowers() {
+  const { user } = useFirebase();
   const [borrowers, setBorrowers] = useState<Borrower[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -20,51 +25,49 @@ export default function Borrowers() {
     notes: ''
   });
 
-  const fetchBorrowers = async () => {
-    try {
-      const res = await fetch('/api/borrowers');
-      const data = await res.json();
-      setBorrowers(data);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchBorrowers();
-  }, []);
+    if (!user) return;
+
+    const q = query(collection(db, 'borrowers'), where('uid', '==', user.uid));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Borrower));
+      setBorrowers(data.sort((a, b) => a.name.localeCompare(b.name)));
+      setLoading(false);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'borrowers');
+    });
+
+    return () => unsubscribe();
+  }, [user]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = editingBorrower ? `/api/borrowers/${editingBorrower.id}` : '/api/borrowers';
-    const method = editingBorrower ? 'PUT' : 'POST';
+    if (!user) return;
 
     try {
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
-      });
-
-      if (res.ok) {
-        fetchBorrowers();
-        closeModal();
+      if (editingBorrower) {
+        const docRef = doc(db, 'borrowers', editingBorrower.id);
+        await updateDoc(docRef, { ...formData });
+      } else {
+        await addDoc(collection(db, 'borrowers'), {
+          ...formData,
+          uid: user.uid,
+          created_at: new Date().toISOString()
+        });
       }
+      closeModal();
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, editingBorrower ? OperationType.UPDATE : OperationType.CREATE, 'borrowers');
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this borrower?')) return;
 
     try {
-      const res = await fetch(`/api/borrowers/${id}`, { method: 'DELETE' });
-      if (res.ok) fetchBorrowers();
+      await deleteDoc(doc(db, 'borrowers', id));
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.DELETE, 'borrowers');
     }
   };
 

@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "borrower": {
+      "title": "Borrower",
+      "description": "A person who borrows money.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Full name of the borrower" },
+        "phone": { "type": "string", "description": "Phone number" },
+        "address": { "type": "string", "description": "Home address" },
+        "id_note": { "type": "string", "description": "ID details or notes" },
+        "notes": { "type": "string", "description": "General notes" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "uid": { "type": "string", "description": "Owner user ID" }
+      },
+      "required": ["name", "uid"]
+    },
+    "loan": {
+      "title": "Loan",
+      "description": "A loan record.",
+      "type": "object",
+      "properties": {
+        "borrower_id": { "type": "string", "description": "Reference to borrower document ID" },
+        "amount": { "type": "number", "description": "Principal amount" },
+        "interest_rate": { "type": "number", "description": "Interest rate percentage" },
+        "start_date": { "type": "string", "format": "date", "description": "Loan start date" },
+        "due_date": { "type": "string", "format": "date", "description": "Loan due date" },
+        "schedule": { "type": "string", "enum": ["daily", "weekly", "15-days", "monthly"], "description": "Payment schedule" },
+        "total_repayable": { "type": "number", "description": "Total amount to be repaid" },
+        "status": { "type": "string", "enum": ["active", "paid", "overdue"], "description": "Current status" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "uid": { "type": "string", "description": "Owner user ID" }
+      },
+      "required": ["borrower_id", "amount", "interest_rate", "start_date", "due_date", "schedule", "total_repayable", "uid"]
+    },
+    "payment": {
+      "title": "Payment",
+      "description": "A payment record for a loan.",
+      "type": "object",
+      "properties": {
+        "loan_id": { "type": "string", "description": "Reference to loan document ID" },
+        "amount": { "type": "number", "description": "Payment amount" },
+        "date": { "type": "string", "format": "date", "description": "Payment date" },
+        "method": { "type": "string", "enum": ["cash", "gcash", "bank"], "description": "Payment method" },
+        "notes": { "type": "string", "description": "Payment notes" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "uid": { "type": "string", "description": "Owner user ID" }
+      },
+      "required": ["loan_id", "amount", "date", "method", "uid"]
+    },
+    "user": {
+      "title": "User",
+      "description": "User profile and role.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["admin", "user"] },
+        "displayName": { "type": "string" }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/borrowers/{borrowerId}": {
+      "schema": "borrower",
+      "description": "Collection of borrowers"
+    },
+    "/loans/{loanId}": {
+      "schema": "loan",
+      "description": "Collection of loans"
+    },
+    "/payments/{paymentId}": {
+      "schema": "payment",
+      "description": "Collection of payments"
+    },
+    "/users/{userId}": {
+      "schema": "user",
+      "description": "User profiles"
+    }
+  }
+}

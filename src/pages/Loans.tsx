@@ -13,9 +13,15 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+import { collection, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, doc, orderBy } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useFirebase, handleFirestoreError, OperationType } from '../context/FirebaseContext';
+
 export default function Loans() {
+  const { user } = useFirebase();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [borrowers, setBorrowers] = useState<Borrower[]>([]);
+  const [payments, setPayments] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'active' | 'paid' | 'overdue'>('all');
   const [loading, setLoading] = useState(true);
@@ -35,24 +41,35 @@ export default function Loans() {
     total_repayable: 0
   });
 
-  const fetchData = async () => {
-    try {
-      const [loansRes, borrowersRes] = await Promise.all([
-        fetch('/api/loans'),
-        fetch('/api/borrowers')
-      ]);
-      setLoans(await loansRes.json());
-      setBorrowers(await borrowersRes.json());
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (!user) return;
+
+    const qLoans = query(collection(db, 'loans'), where('uid', '==', user.uid), orderBy('created_at', 'desc'));
+    const qBorrowers = query(collection(db, 'borrowers'), where('uid', '==', user.uid));
+    const qPayments = query(collection(db, 'payments'), where('uid', '==', user.uid));
+
+    const unsubLoans = onSnapshot(qLoans, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Loan));
+      setLoans(data);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'loans'));
+
+    const unsubBorrowers = onSnapshot(qBorrowers, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Borrower));
+      setBorrowers(data);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'borrowers'));
+
+    const unsubPayments = onSnapshot(qPayments, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setPayments(data);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'payments'));
+
+    setLoading(false);
+    return () => {
+      unsubLoans();
+      unsubBorrowers();
+      unsubPayments();
+    };
+  }, [user]);
 
   // Auto-calculate total repayable based on duration
   useEffect(() => {
@@ -70,32 +87,32 @@ export default function Loans() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = editingLoan ? `/api/loans/${editingLoan.id}` : '/api/loans';
-    const method = editingLoan ? 'PUT' : 'POST';
+    if (!user) return;
 
     try {
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
-      });
-
-      if (res.ok) {
-        fetchData();
-        closeModal();
+      if (editingLoan) {
+        const docRef = doc(db, 'loans', editingLoan.id);
+        await updateDoc(docRef, { ...formData });
+      } else {
+        await addDoc(collection(db, 'loans'), {
+          ...formData,
+          status: 'active',
+          uid: user.uid,
+          created_at: new Date().toISOString()
+        });
       }
+      closeModal();
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, editingLoan ? OperationType.UPDATE : OperationType.CREATE, 'loans');
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this loan?')) return;
     try {
-      const res = await fetch(`/api/loans/${id}`, { method: 'DELETE' });
-      if (res.ok) fetchData();
+      await deleteDoc(doc(db, 'loans', id));
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.DELETE, 'loans');
     }
   };
 
@@ -103,7 +120,7 @@ export default function Loans() {
     if (loan) {
       setEditingLoan(loan);
       setFormData({
-        borrower_id: loan.borrower_id.toString(),
+        borrower_id: loan.borrower_id,
         amount: loan.amount.toString(),
         interest_rate: loan.interest_rate.toString(),
         start_date: loan.start_date,
@@ -167,7 +184,18 @@ export default function Loans() {
     }, 100);
   };
 
-  const filteredLoans = loans.filter(l => {
+  const enrichedLoans = loans.map(loan => {
+    const borrower = borrowers.find(b => b.id === loan.borrower_id);
+    const loanPayments = payments.filter(p => p.loan_id === loan.id);
+    const totalPaid = loanPayments.reduce((sum, p) => sum + p.amount, 0);
+    return {
+      ...loan,
+      borrower_name: borrower?.name || 'Unknown',
+      total_paid: totalPaid
+    };
+  });
+
+  const filteredLoans = enrichedLoans.filter(l => {
     const matchesSearch = l.borrower_name?.toLowerCase().includes(search.toLowerCase());
     const matchesFilter = filter === 'all' || l.status === filter;
     return matchesSearch && matchesFilter;

@@ -1,44 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { Plus, Search, Calendar, DollarSign, Percent, Clock, X, Download, Trash2, Edit2, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Loan, Borrower } from '../types';
-import { format, addDays, addWeeks, addMonths, differenceInMonths, parseISO } from 'date-fns';
-import Papa from 'papaparse';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { HandCoins, Lock, User } from 'lucide-react';
+import { motion } from 'motion/react';
 
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
+import { useFirebase } from '../context/FirebaseContext';
 
-export default function Loans() {
-  const [loans, setLoans] = useState<Loan[]>([]);
-  const [borrowers, setBorrowers] = useState<Borrower[]>([]);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<'all' | 'active' | 'paid' | 'overdue'>('all');
-  const [loading, setLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingLoan, setEditingLoan] = useState<Loan | null>(null);
+export default function Login() {
+  const { login, user, loading: authLoading } = useFirebase();
+  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
 
-  // Form State
-  const [formData, setFormData] = useState({
-    borrower_id: '',
-    amount: '',
-    interest_rate: '10',
-    start_date: format(new Date(), 'yyyy-MM-dd'),
-    due_date: '',
-    schedule: 'monthly' as const,
-    total_repayable: 0
-  });
+  React.useEffect(() => {
+    if (user) navigate('/');
+  }, [user, navigate]);
 
-  const fetchData = async () => {
+  const handleGoogleLogin = async () => {
+    setLoading(true);
     try {
-      const [loansRes, borrowersRes] = await Promise.all([
-        fetch('/api/loans'),
-        fetch('/api/borrowers')
-      ]);
-      setLoans(await loansRes.json());
-      setBorrowers(await borrowersRes.json());
+      await login();
     } catch (err) {
       console.error(err);
     } finally {
@@ -46,352 +25,72 @@ export default function Loans() {
     }
   };
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  // Auto-calculate total repayable based on duration
-  useEffect(() => {
-    const amount = parseFloat(formData.amount) || 0;
-    const rate = parseFloat(formData.interest_rate) || 0;
-    
-    if (formData.start_date && formData.due_date) {
-      try {
-        const start = parseISO(formData.start_date);
-        const due = parseISO(formData.due_date);
-        
-        if (isNaN(start.getTime()) || isNaN(due.getTime())) {
-          throw new Error('Invalid date');
-        }
-
-        // Calculate full months passed
-        // March 15 to April 15 = 1 month
-        const months = Math.max(0, differenceInMonths(due, start));
-        
-        // Formula: Principal + (Principal * Rate% * (1 + Months))
-        // 1 is for the immediate application, Months is for the duration
-        const totalInterestRate = (rate / 100) * (1 + months);
-        const total = amount * (1 + totalInterestRate);
-        
-        setFormData(prev => ({ ...prev, total_repayable: total }));
-      } catch (err) {
-        // Fallback if dates are invalid
-        const total = amount + (amount * (rate / 100));
-        setFormData(prev => ({ ...prev, total_repayable: total }));
-      }
-    } else {
-      const total = amount + (amount * (rate / 100));
-      setFormData(prev => ({ ...prev, total_repayable: total }));
-    }
-  }, [formData.amount, formData.interest_rate, formData.start_date, formData.due_date]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const url = editingLoan ? `/api/loans/${editingLoan.id}` : '/api/loans';
-    const method = editingLoan ? 'PUT' : 'POST';
-
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
-      });
-
-      if (res.ok) {
-        fetchData();
-        closeModal();
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleDelete = async (id: number) => {
-    if (!confirm('Are you sure you want to delete this loan?')) return;
-    try {
-      const res = await fetch(`/api/loans/${id}`, { method: 'DELETE' });
-      if (res.ok) fetchData();
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const openModal = (loan?: Loan) => {
-    if (loan) {
-      setEditingLoan(loan);
-      setFormData({
-        borrower_id: loan.borrower_id.toString(),
-        amount: loan.amount.toString(),
-        interest_rate: loan.interest_rate.toString(),
-        start_date: loan.start_date,
-        due_date: loan.due_date,
-        schedule: loan.schedule,
-        total_repayable: loan.total_repayable
-      });
-    } else {
-      setEditingLoan(null);
-      setFormData({
-        borrower_id: '',
-        amount: '',
-        interest_rate: '10',
-        start_date: format(new Date(), 'yyyy-MM-dd'),
-        due_date: '',
-        schedule: 'monthly',
-        total_repayable: 0
-      });
-    }
-    setIsModalOpen(true);
-  };
-
-  const closeModal = () => {
-    setIsModalOpen(false);
-    setEditingLoan(null);
-  };
-
-  const exportCSV = () => {
-    const csv = Papa.unparse(loans);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', 'loans.csv');
-    link.click();
-  };
-
-  const filteredLoans = loans.filter(l => {
-    const matchesSearch = l.borrower_name?.toLowerCase().includes(search.toLowerCase());
-    const matchesFilter = filter === 'all' || l.status === filter;
-    return matchesSearch && matchesFilter;
-  });
+  if (authLoading) return null;
 
   return (
-    <div className="space-y-8">
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold mb-2">Loan Management</h1>
-          <p className="text-gray-400">Create and track active loans and schedules.</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button onClick={exportCSV} className="btn-secondary flex items-center gap-2">
-            <Download className="w-4 h-4" /> Export
-          </button>
-          <button onClick={() => openModal()} className="btn-primary flex items-center gap-2">
-            <Plus className="w-5 h-5" /> New Loan
-          </button>
-        </div>
-      </header>
-
-      <div className="flex flex-col md:flex-row gap-4">
-        <div className="relative flex-1">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
-          <input
-            type="text"
-            placeholder="Search by borrower..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="input-field w-full pl-12 py-3"
-          />
-        </div>
-        <div className="flex gap-2">
-          {(['all', 'active', 'paid', 'overdue'] as const).map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={cn(
-                "px-4 py-2 rounded-xl text-sm font-medium capitalize transition-all",
-                filter === f ? "bg-neon-green text-black" : "bg-white/5 text-gray-400 hover:bg-white/10"
-              )}
-            >
-              {f}
-            </button>
-          ))}
-        </div>
+    <div className="min-h-screen flex items-center justify-center bg-matte-black p-6">
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-neon-green/10 blur-[120px] rounded-full" />
+        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-neon-green/5 blur-[120px] rounded-full" />
       </div>
 
-      {loading ? (
-        <div className="flex justify-center py-20">
-          <div className="w-10 h-10 border-4 border-neon-green border-t-transparent rounded-full animate-spin" />
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4">
-          {filteredLoans.length === 0 ? (
-            <div className="card text-center py-20 text-gray-500">No loans found matching your criteria.</div>
-          ) : (
-            filteredLoans.map((loan) => (
-              <motion.div
-                key={loan.id}
-                layout
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="card flex flex-col md:flex-row md:items-center gap-6 group"
-              >
-                <div className="flex-1 grid grid-cols-2 md:grid-cols-4 gap-6">
-                  <div>
-                    <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">Borrower</div>
-                    <div className="font-bold text-lg">{loan.borrower_name}</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">Amount</div>
-                    <div className="font-bold text-lg">₱{loan.amount.toLocaleString()}</div>
-                    <div className="text-xs text-neon-green">+{loan.interest_rate}% Interest</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">Due Date</div>
-                    <div className="font-bold text-lg">{format(new Date(loan.due_date), 'MMM dd, yyyy')}</div>
-                    <div className="text-xs text-gray-500 capitalize">{loan.schedule} schedule</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-500 uppercase tracking-wider mb-1">Status</div>
-                    <div className={cn(
-                      "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider",
-                      loan.status === 'active' ? "bg-blue-400/10 text-blue-400" :
-                      loan.status === 'paid' ? "bg-neon-green/10 text-neon-green" :
-                      "bg-red-400/10 text-red-400"
-                    )}>
-                      {loan.status === 'active' && <Clock className="w-3 h-3" />}
-                      {loan.status === 'paid' && <CheckCircle2 className="w-3 h-3" />}
-                      {loan.status === 'overdue' && <AlertCircle className="w-3 h-3" />}
-                      {loan.status}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 md:opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button onClick={() => openModal(loan)} className="btn-secondary p-2.5">
-                    <Edit2 className="w-4 h-4" />
-                  </button>
-                  <button onClick={() => handleDelete(loan.id)} className="p-2.5 bg-red-500/5 hover:bg-red-500/10 rounded-xl text-red-500 transition-colors border border-red-500/10">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </motion.div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* Modal */}
-      <AnimatePresence>
-        {isModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={closeModal} className="absolute inset-0 bg-black/80 backdrop-blur-sm" />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.9, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="relative w-full max-w-2xl bg-card-bg border border-card-border rounded-3xl p-8 shadow-2xl overflow-y-auto max-h-[90vh]"
-            >
-              <div className="flex items-center justify-between mb-8">
-                <h2 className="text-2xl font-bold">{editingLoan ? 'Edit Loan' : 'Create New Loan'}</h2>
-                <button onClick={closeModal} className="p-2 hover:bg-white/5 rounded-full transition-colors"><X className="w-6 h-6" /></button>
-              </div>
-
-              <form onSubmit={handleSubmit} className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium text-gray-400">Select Borrower</label>
-                    <select
-                      required
-                      className="input-field w-full appearance-none"
-                      value={formData.borrower_id}
-                      onChange={e => setFormData({ ...formData, borrower_id: e.target.value })}
-                    >
-                      <option value="">Select a borrower...</option>
-                      {borrowers.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium text-gray-400">Payment Schedule</label>
-                    <select
-                      className="input-field w-full appearance-none"
-                      value={formData.schedule}
-                      onChange={e => setFormData({ ...formData, schedule: e.target.value as any })}
-                    >
-                      <option value="daily">Daily</option>
-                      <option value="weekly">Weekly</option>
-                      <option value="monthly">Monthly</option>
-                      <option value="custom">Custom</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium text-gray-400">Loan Amount (₱)</label>
-                    <div className="relative">
-                      <DollarSign className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                      <input
-                        required
-                        type="number"
-                        className="input-field w-full pl-10"
-                        value={formData.amount}
-                        onChange={e => setFormData({ ...formData, amount: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium text-gray-400">Interest Rate (%)</label>
-                    <div className="relative">
-                      <Percent className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                      <input
-                        required
-                        type="number"
-                        className="input-field w-full pl-10"
-                        value={formData.interest_rate}
-                        onChange={e => setFormData({ ...formData, interest_rate: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium text-gray-400">Start Date</label>
-                    <input
-                      required
-                      type="date"
-                      className="input-field w-full"
-                      value={formData.start_date}
-                      onChange={e => setFormData({ ...formData, start_date: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium text-gray-400">Due Date</label>
-                    <input
-                      required
-                      type="date"
-                      className="input-field w-full"
-                      value={formData.due_date}
-                      onChange={e => setFormData({ ...formData, due_date: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                <div className="p-6 bg-neon-green/5 border border-neon-green/20 rounded-2xl">
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="text-sm font-medium text-gray-400">Total Repayable Amount</div>
-                    <div className="text-2xl font-bold text-neon-green">₱{formData.total_repayable.toLocaleString()}</div>
-                  </div>
-                  <p className="text-[10px] text-gray-500 italic">
-                    * Includes immediate {formData.interest_rate}% interest + {formData.interest_rate}% for every full month ({
-                      formData.start_date && formData.due_date 
-                        ? Math.max(0, differenceInMonths(parseISO(formData.due_date), parseISO(formData.start_date)))
-                        : 0
-                    } months).
-                  </p>
-                </div>
-
-                <div className="pt-4 flex gap-4">
-                  <button type="button" onClick={closeModal} className="btn-secondary flex-1">Cancel</button>
-                  <button type="submit" className="btn-primary flex-1">
-                    {editingLoan ? 'Update Loan' : 'Create Loan'}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-md"
+      >
+        <div className="text-center mb-10">
+          <div className="w-16 h-16 bg-neon-green rounded-2xl flex items-center justify-center shadow-[0_0_30px_rgba(0,255,136,0.2)] mx-auto mb-6">
+            <HandCoins className="text-black w-10 h-10" />
           </div>
-        )}
-      </AnimatePresence>
+          <h1 className="text-3xl font-bold mb-2">Welcome Back</h1>
+          <p className="text-gray-400">Admin Login for LendMate Pro</p>
+        </div>
+
+        <div className="card">
+          <div className="space-y-6">
+            <p className="text-center text-gray-400 text-sm">
+              Please sign in with your Google account to access the lending system.
+            </p>
+
+            <button
+              onClick={handleGoogleLogin}
+              disabled={loading}
+              className="btn-primary w-full py-4 text-lg flex items-center justify-center gap-3"
+            >
+              {loading ? (
+                <div className="w-6 h-6 border-2 border-black border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <>
+                  <svg className="w-6 h-6" viewBox="0 0 24 24">
+                    <path
+                      fill="currentColor"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="currentColor"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="currentColor"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"
+                    />
+                    <path
+                      fill="currentColor"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                    />
+                  </svg>
+                  Sign in with Google
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <p className="text-center text-gray-500 mt-8 text-sm">
+          &copy; 2026 LendMate Pro. Private System.
+        </p>
+      </motion.div>
     </div>
   );
 }

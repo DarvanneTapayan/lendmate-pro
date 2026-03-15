@@ -1,16 +1,17 @@
 export interface Borrower {
-  id: number;
+  id: string;
   name: string;
   phone: string;
   address: string;
   id_note: string;
   notes: string;
   created_at: string;
+  uid: string;
 }
 
 export interface Loan {
-  id: number;
-  borrower_id: number;
+  id: string;
+  borrower_id: string;
   borrower_name?: string;
   amount: number;
   interest_rate: number;
@@ -21,11 +22,12 @@ export interface Loan {
   total_paid?: number;
   status: 'active' | 'paid' | 'overdue';
   created_at: string;
+  uid: string;
 }
 
 export interface Payment {
-  id: number;
-  loan_id: number;
+  id: string;
+  loan_id: string;
   borrower_name?: string;
   loan_amount?: number;
   amount: number;
@@ -33,6 +35,7 @@ export interface Payment {
   method: 'cash' | 'gcash' | 'bank';
   notes: string;
   created_at: string;
+  uid: string;
 }
 
 export interface Stats {

@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Search, Calendar, DollarSign, Wallet, X, Download, Trash2, ArrowDownLeft, ReceiptText } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Payment, Loan } from '../types';
+import { Payment, Loan, Borrower } from '../types';
 import { format } from 'date-fns';
 import Papa from 'papaparse';
 
+import { collection, onSnapshot, query, where, addDoc, deleteDoc, doc, orderBy, updateDoc, getDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useFirebase, handleFirestoreError, OperationType } from '../context/FirebaseContext';
+
 export default function Payments() {
+  const { user } = useFirebase();
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
+  const [borrowers, setBorrowers] = useState<Borrower[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -21,50 +27,90 @@ export default function Payments() {
     notes: ''
   });
 
-  const fetchData = async () => {
-    try {
-      const [paymentsRes, loansRes] = await Promise.all([
-        fetch('/api/payments'),
-        fetch('/api/loans')
-      ]);
-      setPayments(await paymentsRes.json());
-      setLoans((await loansRes.json()).filter((l: Loan) => l.status !== 'paid'));
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (!user) return;
+
+    const qPayments = query(collection(db, 'payments'), where('uid', '==', user.uid), orderBy('date', 'desc'));
+    const qLoans = query(collection(db, 'loans'), where('uid', '==', user.uid));
+    const qBorrowers = query(collection(db, 'borrowers'), where('uid', '==', user.uid));
+
+    const unsubPayments = onSnapshot(qPayments, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setPayments(data);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'payments'));
+
+    const unsubLoans = onSnapshot(qLoans, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Loan));
+      setLoans(data);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'loans'));
+
+    const unsubBorrowers = onSnapshot(qBorrowers, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Borrower));
+      setBorrowers(data);
+    }, (error) => handleFirestoreError(error, OperationType.LIST, 'borrowers'));
+
+    setLoading(false);
+    return () => {
+      unsubPayments();
+      unsubLoans();
+      unsubBorrowers();
+    };
+  }, [user]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) return;
+
     try {
-      const res = await fetch('/api/payments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+      const amount = parseFloat(formData.amount);
+      await addDoc(collection(db, 'payments'), {
+        ...formData,
+        amount,
+        uid: user.uid,
+        created_at: new Date().toISOString()
       });
 
-      if (res.ok) {
-        fetchData();
-        closeModal();
+      // Update loan status if fully paid
+      const loanRef = doc(db, 'loans', formData.loan_id);
+      const loanSnap = await getDoc(loanRef);
+      if (loanSnap.exists()) {
+        const loanData = loanSnap.data() as Loan;
+        const loanPayments = payments.filter(p => p.loan_id === formData.loan_id);
+        const totalPaid = loanPayments.reduce((sum, p) => sum + p.amount, 0) + amount;
+
+        if (totalPaid >= loanData.total_repayable) {
+          await updateDoc(loanRef, { status: 'paid' });
+        }
       }
+
+      closeModal();
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.CREATE, 'payments');
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this payment record?')) return;
     try {
-      const res = await fetch(`/api/payments/${id}`, { method: 'DELETE' });
-      if (res.ok) fetchData();
+      const payment = payments.find(p => p.id === id);
+      await deleteDoc(doc(db, 'payments', id));
+
+      // Re-check loan status
+      if (payment) {
+        const loanRef = doc(db, 'loans', payment.loan_id);
+        const loanSnap = await getDoc(loanRef);
+        if (loanSnap.exists()) {
+          const loanData = loanSnap.data() as Loan;
+          const loanPayments = payments.filter(p => p.loan_id === payment.loan_id && p.id !== id);
+          const totalPaid = loanPayments.reduce((sum, p) => sum + p.amount, 0);
+
+          if (totalPaid < loanData.total_repayable && loanData.status === 'paid') {
+            await updateDoc(loanRef, { status: 'active' });
+          }
+        }
+      }
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.DELETE, 'payments');
     }
   };
 
@@ -91,7 +137,16 @@ export default function Payments() {
     link.click();
   };
 
-  const filteredPayments = payments.filter(p => 
+  const enrichedPayments = payments.map(payment => {
+    const loan = loans.find(l => l.id === payment.loan_id);
+    const borrower = borrowers.find(b => b.id === loan?.borrower_id);
+    return {
+      ...payment,
+      borrower_name: borrower?.name || 'Unknown'
+    };
+  });
+
+  const filteredPayments = enrichedPayments.filter(p => 
     p.borrower_name?.toLowerCase().includes(search.toLowerCase())
   );
 

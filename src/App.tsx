@@ -35,22 +35,14 @@ import Collections from './pages/Collections';
 import Analytics from './pages/Analytics';
 import Login from './pages/Login';
 
+import { useFirebase } from './context/FirebaseContext';
+
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const [loading, setLoading] = useState(true);
-  const [authenticated, setAuthenticated] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/me')
-      .then(res => {
-        if (res.ok) setAuthenticated(true);
-        else setAuthenticated(false);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  const { user, loading } = useFirebase();
 
   if (loading) return <div className="h-screen w-screen flex items-center justify-center bg-matte-black">
     <motion.div 
@@ -60,7 +52,7 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
     />
   </div>;
 
-  if (!authenticated) return <Navigate to="/login" />;
+  if (!user) return <Navigate to="/login" />;
 
   return <>{children}</>;
 };
@@ -68,6 +60,7 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
 const Sidebar = ({ isOpen, setIsOpen }: { isOpen: boolean, setIsOpen: (v: boolean) => void }) => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { logout } = useFirebase();
 
   const menuItems = [
     { name: 'Dashboard', icon: LayoutDashboard, path: '/' },
@@ -79,7 +72,7 @@ const Sidebar = ({ isOpen, setIsOpen }: { isOpen: boolean, setIsOpen: (v: boolea
   ];
 
   const handleLogout = async () => {
-    await fetch('/api/logout', { method: 'POST' });
+    await logout();
     navigate('/login');
   };
 

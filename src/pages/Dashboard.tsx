@@ -14,9 +14,14 @@ import {
 import { motion } from 'motion/react';
 import { Stats, Loan, Payment } from '../types';
 import { format } from 'date-fns';
-import { calculateLoanDetails } from '../utils/loanUtils.ts';
+import { calculateLoanDetails } from '../utils/loanUtils';
+
+import { collection, onSnapshot, query, where, orderBy, limit } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useFirebase } from '../context/FirebaseContext';
 
 export default function Dashboard() {
+  const { user } = useFirebase();
   const [stats, setStats] = useState<Stats | null>(null);
   const [recentLoans, setRecentLoans] = useState<Loan[]>([]);
   const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
@@ -24,37 +29,80 @@ export default function Dashboard() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [statsRes, loansRes, paymentsRes] = await Promise.all([
-          fetch('/api/stats'),
-          fetch('/api/loans'),
-          fetch('/api/payments')
-        ]);
+    if (!user) return;
 
-        const statsData = await statsRes.json();
-        const loansData: Loan[] = await loansRes.json();
-        const paymentsData = await paymentsRes.json();
+    const qLoans = query(collection(db, 'loans'), where('uid', '==', user.uid));
+    const qPayments = query(collection(db, 'payments'), where('uid', '==', user.uid));
+    const qRecentLoans = query(collection(db, 'loans'), where('uid', '==', user.uid), orderBy('created_at', 'desc'), limit(5));
+    const qRecentPayments = query(collection(db, 'payments'), where('uid', '==', user.uid), orderBy('date', 'desc'), limit(5));
 
-        // Calculate live outstanding balance
-        const totalOutstanding = loansData.reduce((acc, loan) => {
-          if (loan.status === 'paid') return acc;
-          const details = calculateLoanDetails(loan.amount, loan.interest_rate, loan.start_date, loan.schedule);
-          return acc + (details.totalDue - (loan.total_paid || 0));
-        }, 0);
+    const unsubLoans = onSnapshot(qLoans, (snapshot) => {
+      const loansData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Loan));
+      
+      // Calculate stats based on all loans and payments
+      const unsubPayments = onSnapshot(qPayments, (paySnapshot) => {
+        const paymentsData = paySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Payment));
+        
+        const today = new Date().toISOString().split('T')[0];
+        
+        let totalLent = 0;
+        let totalRepayable = 0;
+        let totalCollected = 0;
+        let activeLoansCount = 0;
+        let overdueLoansCount = 0;
+        let dueTodayCount = 0;
+        let totalOutstanding = 0;
 
-        setStats({ ...statsData, totalOutstanding });
-        setRecentLoans(loansData.slice(0, 5));
-        setRecentPayments(paymentsData.slice(0, 5));
-      } catch (err) {
-        console.error(err);
-      } finally {
+        loansData.forEach(loan => {
+          totalLent += loan.amount;
+          totalRepayable += loan.total_repayable;
+          
+          const loanPayments = paymentsData.filter(p => p.loan_id === loan.id);
+          const totalPaid = loanPayments.reduce((sum, p) => sum + p.amount, 0);
+          
+          if (loan.status !== 'paid') {
+            activeLoansCount++;
+            if (loan.due_date < today) overdueLoansCount++;
+            if (loan.due_date === today) dueTodayCount++;
+            
+            const details = calculateLoanDetails(loan.amount, loan.interest_rate, loan.start_date, loan.schedule);
+            totalOutstanding += (details.totalDue - totalPaid);
+          }
+        });
+
+        paymentsData.forEach(p => {
+          totalCollected += p.amount;
+        });
+
+        setStats({
+          totalLent,
+          totalCollected,
+          totalInterest: totalRepayable - totalLent,
+          activeLoans: activeLoansCount,
+          overdueLoans: overdueLoansCount,
+          dueToday: dueTodayCount,
+          totalOutstanding
+        });
         setLoading(false);
-      }
-    };
+      });
 
-    fetchData();
-  }, []);
+      return () => unsubPayments();
+    });
+
+    const unsubRecentLoans = onSnapshot(qRecentLoans, (snapshot) => {
+      setRecentLoans(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Loan)));
+    });
+
+    const unsubRecentPayments = onSnapshot(qRecentPayments, (snapshot) => {
+      setRecentPayments(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Payment)));
+    });
+
+    return () => {
+      unsubLoans();
+      unsubRecentLoans();
+      unsubRecentPayments();
+    };
+  }, [user]);
 
   if (loading) return <div className="flex items-center justify-center h-full">
     <div className="w-10 h-10 border-4 border-neon-green border-t-transparent rounded-full animate-spin" />

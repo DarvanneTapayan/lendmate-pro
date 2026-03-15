@@ -1,0 +1,157 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (Auth UID)
+    // Fields:
+    //   - email: string (required)
+    //   - role: string (required, 'admin' | 'user')
+    //   - displayName: string (optional)
+    //
+    // Collection: borrowers
+    // Document ID: auto-generated
+    // Fields:
+    //   - name: string (required, 1-100 chars)
+    //   - phone: string (optional, 0-20 chars)
+    //   - address: string (optional, 0-200 chars)
+    //   - id_note: string (optional, 0-500 chars)
+    //   - notes: string (optional, 0-1000 chars)
+    //   - created_at: string (required, ISO 8601)
+    //   - uid: string (required, matches owner)
+    //
+    // Collection: loans
+    // Document ID: auto-generated
+    // Fields:
+    //   - borrower_id: string (required)
+    //   - amount: number (required, positive)
+    //   - interest_rate: number (required, >= 0)
+    //   - start_date: string (required, ISO 8601 date)
+    //   - due_date: string (required, ISO 8601 date)
+    //   - schedule: string (required, enum)
+    //   - total_repayable: number (required, positive)
+    //   - status: string (required, enum)
+    //   - created_at: string (required, ISO 8601)
+    //   - uid: string (required, matches owner)
+    //
+    // Collection: payments
+    // Document ID: auto-generated
+    // Fields:
+    //   - loan_id: string (required)
+    //   - amount: number (required, positive)
+    //   - date: string (required, ISO 8601 date)
+    //   - method: string (required, enum)
+    //   - notes: string (optional, 0-500 chars)
+    //   - created_at: string (required, ISO 8601)
+    //   - uid: string (required, matches owner)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function isRequestOwner() {
+      return isAuthenticated() && request.auth.uid == request.resource.data.uid;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "darvanne.tapayan@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.matches("^\\d{4}-\\d{2}-\\d{2}.*");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['email', 'role']) &&
+             data.email is string && isValidEmail(data.email) &&
+             data.role in ['admin', 'user'];
+    }
+
+    function isValidBorrower(data) {
+      return data.keys().hasAll(['name', 'created_at', 'uid']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.uid == request.auth.uid &&
+             data.created_at is string;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll(['borrower_id', 'amount', 'interest_rate', 'start_date', 'due_date', 'schedule', 'total_repayable', 'status', 'created_at', 'uid']) &&
+             data.borrower_id is string &&
+             data.amount is number && data.amount > 0 &&
+             data.interest_rate is number && data.interest_rate >= 0 &&
+             data.schedule in ['daily', 'weekly', '15-days', 'monthly'] &&
+             data.status in ['active', 'paid', 'overdue'] &&
+             data.uid == request.auth.uid;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['loan_id', 'amount', 'date', 'method', 'created_at', 'uid']) &&
+             data.loan_id is string &&
+             data.amount is number && data.amount > 0 &&
+             data.method in ['cash', 'gcash', 'bank'] &&
+             data.uid == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && (request.resource.data.role == 'user' || isAdmin());
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && (request.resource.data.role == resource.data.role || isAdmin());
+    }
+
+    match /borrowers/{borrowerId} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isRequestOwner() && isValidBorrower(request.resource.data);
+      allow update: if isDocOwner() && isValidBorrower(request.resource.data) && request.resource.data.uid == resource.data.uid;
+      allow delete: if isDocOwner() || isAdmin();
+    }
+
+    match /loans/{loanId} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isRequestOwner() && isValidLoan(request.resource.data);
+      allow update: if isDocOwner() && isValidLoan(request.resource.data) && request.resource.data.uid == resource.data.uid;
+      allow delete: if isDocOwner() || isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isRequestOwner() && isValidPayment(request.resource.data);
+      allow update: if isDocOwner() && isValidPayment(request.resource.data) && request.resource.data.uid == resource.data.uid;
+      allow delete: if isDocOwner() || isAdmin();
+    }
+    
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
