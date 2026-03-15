@@ -1,0 +1,5 @@
+{
+  "name": "LendMate Pro",
+  "description": "A private lending management system for tracking borrowers, loans, and payments with detailed analytics.",
+  "requestFramePermissions": []
+}
