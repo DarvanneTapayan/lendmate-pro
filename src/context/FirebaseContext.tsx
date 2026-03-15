@@ -3,8 +3,12 @@ import {
   User, 
   onAuthStateChanged, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider, 
-  signOut 
+  signOut,
+  setPersistence,
+  browserLocalPersistence
 } from 'firebase/auth';
 import { 
   collection, 
@@ -78,6 +82,7 @@ interface FirebaseContextType {
   user: User | null;
   loading: boolean;
   login: () => Promise<void>;
+  loginWithRedirect: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -88,6 +93,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Set persistence
+    setPersistence(auth, browserLocalPersistence).catch(err => console.error("Persistence error:", err));
+
+    // Handle redirect result
+    getRedirectResult(auth).catch((error) => {
+      console.error("Redirect result error:", error);
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         // Ensure user document exists
@@ -116,8 +129,19 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const provider = new GoogleAuthProvider();
     try {
       await signInWithPopup(auth, provider);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Login error:", error);
+      throw error;
+    }
+  };
+
+  const loginWithRedirect = async () => {
+    const provider = new GoogleAuthProvider();
+    try {
+      await signInWithRedirect(auth, provider);
+    } catch (error: any) {
+      console.error("Redirect login error:", error);
+      throw error;
     }
   };
 
@@ -130,7 +154,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   return (
-    <FirebaseContext.Provider value={{ user, loading, login, logout }}>
+    <FirebaseContext.Provider value={{ user, loading, login, loginWithRedirect, logout }}>
       {children}
     </FirebaseContext.Provider>
   );
