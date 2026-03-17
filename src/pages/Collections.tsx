@@ -3,17 +3,26 @@ import { Calendar, Clock, AlertCircle, CheckCircle2, ChevronRight, User, Phone }
 import { motion } from 'motion/react';
 import { Loan } from '../types';
 import { format, isToday, isPast, isFuture, parseISO } from 'date-fns';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useFirebase } from '../context/FirebaseContext';
 
 export default function Collections() {
+  const { user } = useFirebase();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch('/api/loans')
-      .then(res => res.json())
-      .then(data => setLoans(data))
-      .finally(() => setLoading(false));
-  }, []);
+    if (!user) return;
+
+    const q = query(collection(db, 'loans'), where('uid', '==', user.uid));
+    const unsub = onSnapshot(q, (snapshot) => {
+      setLoans(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Loan)));
+      setLoading(false);
+    });
+
+    return () => unsub();
+  }, [user]);
 
   if (loading) return <div className="flex justify-center py-20">
     <div className="w-10 h-10 border-4 border-neon-green border-t-transparent rounded-full animate-spin" />

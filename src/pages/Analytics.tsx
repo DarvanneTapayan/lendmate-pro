@@ -17,29 +17,35 @@ import { TrendingUp, DollarSign, PieChart as PieChartIcon, BarChart3 } from 'luc
 import { motion } from 'motion/react';
 import { format, startOfMonth, endOfMonth, eachMonthOfInterval, subMonths, isSameMonth } from 'date-fns';
 import { Loan, Payment } from '../types';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useFirebase } from '../context/FirebaseContext';
 
 export default function Analytics() {
+  const { user } = useFirebase();
   const [loans, setLoans] = useState<Loan[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [loansRes, paymentsRes] = await Promise.all([
-          fetch('/api/loans'),
-          fetch('/api/payments')
-        ]);
-        setLoans(await loansRes.json());
-        setPayments(await paymentsRes.json());
-      } catch (err) {
-        console.error(err);
-      } finally {
+    if (!user) return;
+
+    const qLoans = query(collection(db, 'loans'), where('uid', '==', user.uid));
+    const qPayments = query(collection(db, 'payments'), where('uid', '==', user.uid));
+
+    const unsubLoans = onSnapshot(qLoans, (snapshot) => {
+      setLoans(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Loan)));
+      
+      const unsubPayments = onSnapshot(qPayments, (paySnapshot) => {
+        setPayments(paySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Payment)));
         setLoading(false);
-      }
-    };
-    fetchData();
-  }, []);
+      });
+
+      return () => unsubPayments();
+    });
+
+    return () => unsubLoans();
+  }, [user]);
 
   if (loading) return <div className="flex justify-center py-20">
     <div className="w-10 h-10 border-4 border-neon-green border-t-transparent rounded-full animate-spin" />

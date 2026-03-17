@@ -90,16 +90,22 @@ export default function Loans() {
     if (!user) return;
 
     try {
+      const amount = parseFloat(formData.amount);
+      const interest_rate = parseFloat(formData.interest_rate);
+      const loanData = {
+        ...formData,
+        amount,
+        interest_rate,
+        status: 'active' as const,
+        uid: user.uid,
+        created_at: new Date().toISOString()
+      };
+
       if (editingLoan) {
         const docRef = doc(db, 'loans', editingLoan.id);
-        await updateDoc(docRef, { ...formData });
+        await updateDoc(docRef, loanData);
       } else {
-        await addDoc(collection(db, 'loans'), {
-          ...formData,
-          status: 'active',
-          uid: user.uid,
-          created_at: new Date().toISOString()
-        });
+        await addDoc(collection(db, 'loans'), loanData);
       }
       closeModal();
     } catch (err) {
